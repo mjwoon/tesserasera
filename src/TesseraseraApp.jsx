@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 /* =============================================================================
    Tesserasera — MVP UI (Figma Dev Mode 추출 → React 구현)
@@ -8,7 +9,27 @@ import { useState, useMemo } from "react";
    ============================================================================= */
 
 const USE_MOCK = true;
-const ENGINE = "http://127.0.0.1:8765";
+
+/* ── 엔진 연결 (B3) ─────────────────────────────────────────────────────────
+   Tauri 환경이면 Rust(get_engine_info)에서 base_url·token을 받아 실제 엔진을 쓰고,
+   브라우저 단독 dev면 mock을 유지한다(A1). 토큰은 engineCfg에만 살며, fetch 래퍼
+   내부에서만 사용 — console·에러·DOM·React state에 절대 노출하지 않는다(S2). */
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const effectiveMock = USE_MOCK && !isTauri;
+
+const engineCfg = { baseUrl: null, token: null };
+
+async function engineFetch(path, opts = {}) {
+  if (!engineCfg.baseUrl) throw new Error("engine not configured");
+  const headers = { ...(opts.headers || {}) };
+  if (engineCfg.token) headers["X-Engine-Token"] = engineCfg.token;
+  return fetch(`${engineCfg.baseUrl}${path}`, { ...opts, headers });
+}
+
+// /health 폴링 상한: 무한 스플래시 방지 (UC-S1 E1)
+const HEALTH_TIMEOUT_MS = 90000;    // 엔진 첫 접촉 상한
+const HEALTH_INTERVAL_MS = 1000;
+const MODEL_TIMEOUT_MS = 600000;    // 모델 다운로드/로드 상한(10분, stall 가드) — A5
 
 /* ── 디자인 토큰 (Figma 추출값) ─────────────────────────────────────────── */
 const CSS = `
@@ -321,28 +342,28 @@ const MOCK_INGEST = {
 /* ── API 레이어 (mock ↔ 실제 엔진 전환) ─────────────────────────────────── */
 const api = {
   async listProjects() {
-    if (USE_MOCK) return MOCK_PROJECTS;
-    return (await fetch(`${ENGINE}/projects`)).json();
+    if (effectiveMock) return MOCK_PROJECTS;
+    return (await engineFetch(`/projects`)).json();
   },
   async listPapers(projectId) {
-    if (USE_MOCK) return projectId ? MOCK_PAPERS.filter(p => p.project === projectId) : MOCK_PAPERS;
+    if (effectiveMock) return projectId ? MOCK_PAPERS.filter(p => p.project === projectId) : MOCK_PAPERS;
     const q = projectId ? `?project_id=${projectId}` : "";
-    return (await fetch(`${ENGINE}/papers${q}`)).json();
+    return (await engineFetch(`/papers${q}`)).json();
   },
   async search(query) {
-    if (USE_MOCK) return MOCK_SEARCH;
-    return (await fetch(`${ENGINE}/search`, {
+    if (effectiveMock) return MOCK_SEARCH;
+    return (await engineFetch(`/search`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query }),
     })).json();
   },
   async projectDetail(projectId) {
-    if (USE_MOCK) return MOCK_PROJECT_DETAIL[projectId] || { recommendations: [], papers: [] };
-    return (await fetch(`${ENGINE}/projects/${projectId}`)).json();
+    if (effectiveMock) return MOCK_PROJECT_DETAIL[projectId] || { recommendations: [], papers: [] };
+    return (await engineFetch(`/projects/${projectId}`)).json();
   },
   async ingest(arxivId) {
-    if (USE_MOCK) return MOCK_INGEST;
-    return (await fetch(`${ENGINE}/papers/ingest`, {
+    if (effectiveMock) return MOCK_INGEST;
+    return (await engineFetch(`/papers/ingest`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ arxiv_id: arxivId }),
     })).json();
@@ -352,7 +373,142 @@ const api = {
 const projName = (id) => MOCK_PROJECTS.find(p => p.id === id)?.name;
 
 /* ── 공유 컴포넌트 ──────────────────────────────────────────────────────── */
-function Sidebar({ view, projectId, onNav, onProject, onAdd }) {
+/* ── 스플래시 / 엔진·모델 상태 (B3·B5) ─────────────────────────────────────── */
+function Splash({ error, modelError, onRetry, phase }) {
+  // 로딩 단계별 문구 (A5): 엔진 시작 → 모델 다운로드/로딩
+  const loadingText = phase === "downloading"
+    ? { t: "모델을 다운로드하는 중…", s: "최초 실행 시 임베딩 모델(약 500MB)을 내려받습니다. 잠시 걸릴 수 있어요." }
+    : phase === "loading"
+    ? { t: "모델을 로딩하는 중…", s: "임베딩 모델을 메모리에 올리는 중입니다." }
+    : { t: "엔진을 시작하는 중…", s: "잠시만 기다려 주세요." };
+
+  const isErr = error || modelError;
+  const errText = modelError
+    ? { t: "모델 준비 실패", s: "임베딩 모델을 내려받지 못했습니다. 네트워크를 확인하고 다시 시도해 주세요." }
+    : { t: "엔진 시작 실패", s: "엔진이 제한 시간 내에 응답하지 않았습니다. 다시 시도해 주세요." };
+
+  return (
+    <div className="tess">
+      <style>{CSS}</style>
+      <div className="tess-wrap">
+        <div className="window" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ textAlign: "center", padding: 40, maxWidth: 360 }}>
+            <div className="logo-mark" style={{ margin: "0 auto 18px" }}><i /><i /></div>
+            {!isErr ? (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{loadingText.t}</div>
+                <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6 }}>{loadingText.s}</div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{errText.t}</div>
+                <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6 }}>{errText.s}</div>
+                <button
+                  onClick={onRetry}
+                  style={{
+                    marginTop: 18, padding: "9px 20px", borderRadius: 8,
+                    background: "var(--accent)", color: "#fff", fontSize: 13, fontWeight: 600,
+                  }}
+                >
+                  재시도
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── API 키 최소 입력 (B4, S2) ─────────────────────────────────────────────
+   키체인·환경에 키가 없을 때만 표시. 입력값은 이 컴포넌트 로컬 state에만 잠시 머물고
+   invoke('set_api_key')로 전달 후 즉시 클리어 — console·영구 state·DOM 텍스트 노출 금지. */
+function KeyPrompt({ onSaved }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!key.trim() || busy) return;
+    setBusy(true); setErr(null);
+    try {
+      await invoke("set_api_key", { key });   // 키체인 저장 + 엔진 재spawn
+      setKey("");                               // 입력값 즉시 클리어
+      onSaved();                                // 재부팅 → 재폴링
+    } catch {
+      setErr("키 저장에 실패했습니다. 다시 시도해 주세요.");   // 키 값 미포함
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="tess">
+      <style>{CSS}</style>
+      <div className="tess-wrap">
+        <div className="window" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <form onSubmit={submit} style={{ textAlign: "center", padding: 40, width: 420, maxWidth: "90%" }}>
+            <div className="logo-mark" style={{ margin: "0 auto 18px" }}><i /><i /></div>
+            <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>Anthropic API 키가 필요합니다</div>
+            <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6, marginBottom: 18 }}>
+              키는 OS 키체인에 안전하게 저장됩니다. 요약·번역 등 클라우드 LLM 기능에 사용됩니다.
+            </div>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="sk-ant-..."
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              style={{
+                width: "100%", padding: "10px 12px", borderRadius: 8,
+                border: "1px solid var(--border)", fontSize: 13, outline: "none",
+              }}
+            />
+            {err && <div style={{ color: "#c0392b", fontSize: 12, marginTop: 8 }}>{err}</div>}
+            <button
+              type="submit"
+              disabled={busy || !key.trim()}
+              style={{
+                marginTop: 16, padding: "9px 20px", borderRadius: 8, width: "100%",
+                background: "var(--accent)", color: "#fff", fontSize: 13, fontWeight: 600,
+                opacity: busy || !key.trim() ? 0.5 : 1,
+              }}
+            >
+              {busy ? "저장 중…" : "저장하고 시작"}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── 엔진 상태 배지: LLM 전송 대상 상시 노출 (S6 / S1.2 예고) ──────────────── */
+function EngineBadge({ health }) {
+  if (!health) return null;
+  const provider = health.llm_provider === "cloud" ? "클라우드 LLM"
+    : health.llm_provider === "ollama" ? "로컬 Ollama"
+    : (health.llm_provider || "?");
+  return (
+    <div
+      title="LLM 요청이 나가는 대상 (상시 노출)"
+      style={{
+        display: "flex", alignItems: "center", gap: 8,
+        padding: "8px 10px", margin: "0 0 8px", borderRadius: 8,
+        background: "var(--chip)", fontSize: 12, color: "var(--text-2)",
+      }}
+    >
+      <span style={{
+        width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
+        background: health.real_model ? "var(--success)" : "var(--text-3)",
+      }} />
+      <span>{provider} · {health.real_model ? "실제 모델" : "스텁"}</span>
+    </div>
+  );
+}
+
+function Sidebar({ view, projectId, onNav, onProject, onAdd, health }) {
   return (
     <aside className="sidebar">
       <div className="logo">
@@ -380,6 +536,7 @@ function Sidebar({ view, projectId, onNav, onProject, onAdd }) {
         </button>
       ))}
       <div className="spacer" />
+      <EngineBadge health={health} />
       <button className="addbtn" onClick={onAdd}>+&nbsp;&nbsp;논문 추가</button>
     </aside>
   );
@@ -564,6 +721,77 @@ export default function TesseraseraApp() {
   const [projectId, setProjectId] = useState("fl");
   const [modal, setModal] = useState(false);
 
+  // 부팅 상태: "loading" | "needkey" | "ready" | "error" | "modelerror"
+  const [boot, setBoot] = useState(effectiveMock ? "ready" : "loading");
+  const [phase, setPhase] = useState("engine");   // engine|downloading|loading — 스플래시 문구
+  const [health, setHealth] = useState(null);
+  const [attempt, setAttempt] = useState(0);       // 재시도 트리거
+
+  useEffect(() => {
+    if (effectiveMock) return;   // 브라우저 단독 dev: 엔진 부팅 없이 mock
+    let cancelled = false;
+
+    (async () => {
+      setBoot("loading"); setPhase("engine");
+      // 1) Rust에서 엔진 URL·토큰 수신 (토큰은 engineCfg에만 저장, 로깅 금지)
+      try {
+        const info = await invoke("get_engine_info");
+        engineCfg.baseUrl = info.base_url;
+        engineCfg.token = info.token;
+      } catch {
+        if (!cancelled) setBoot("error");   // command 실패 → 에러 상태
+        return;
+      }
+      // 2) 엔진 첫 접촉 대기 (상한: HEALTH_TIMEOUT_MS)
+      const engineDeadline = Date.now() + HEALTH_TIMEOUT_MS;
+      let contacted = false;
+      let modelDeadline = 0;
+      while (!cancelled) {
+        try {
+          const res = await engineFetch("/health");
+          if (res.ok) {
+            const h = await res.json();
+            if (cancelled) return;
+            setHealth(h);
+            // 3) API 키 확인 (B4) — 최초 접촉 시 1회
+            if (!contacted) {
+              let hasKey = true;
+              try { hasKey = await invoke("api_key_present"); } catch { hasKey = false; }
+              if (!hasKey) { if (!cancelled) setBoot("needkey"); return; }
+              contacted = true;
+              modelDeadline = Date.now() + MODEL_TIMEOUT_MS;
+            }
+            // 4) 모델 준비 대기 (A5): downloading|loading 표시, ready→메인, error→재시도
+            const ms = h.model_status;
+            if (ms === "ready") { if (!cancelled) setBoot("ready"); return; }
+            if (ms === "error") { if (!cancelled) setBoot("modelerror"); return; }
+            if (!cancelled) setPhase(ms === "downloading" ? "downloading" : "loading");
+            if (Date.now() >= modelDeadline) { if (!cancelled) setBoot("error"); return; }
+          }
+        } catch {
+          /* 엔진 미기동(연결 거부) — 재시도 */
+        }
+        if (!contacted && Date.now() >= engineDeadline) {
+          if (!cancelled) setBoot("error");
+          return;
+        }
+        await new Promise(r => setTimeout(r, HEALTH_INTERVAL_MS));
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [attempt]);
+
+  async function retryModel() {
+    try { await engineFetch("/model/retry", { method: "POST" }); } catch { /* ignore */ }
+    setAttempt(a => a + 1);
+  }
+
+  if (boot === "loading") return <Splash phase={phase} />;
+  if (boot === "error") return <Splash error onRetry={() => setAttempt(a => a + 1)} />;
+  if (boot === "modelerror") return <Splash modelError onRetry={retryModel} />;
+  if (boot === "needkey") return <KeyPrompt onSaved={() => setAttempt(a => a + 1)} />;
+
   return (
     <div className="tess">
       <style>{CSS}</style>
@@ -574,6 +802,7 @@ export default function TesseraseraApp() {
             onNav={setView}
             onProject={(id) => { setProjectId(id); setView("project"); }}
             onAdd={() => setModal(true)}
+            health={health}
           />
           {view === "library" && <LibraryScreen />}
           {view === "search" && <SearchScreen />}

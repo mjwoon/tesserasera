@@ -115,7 +115,19 @@ def get_connection(path: Path = DB_PATH) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
+
+
+from typing import AsyncGenerator  # noqa: E402
+
+
+async def get_db(path: Path = DB_PATH) -> AsyncGenerator[sqlite3.Connection, None]:
+    conn = get_connection(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def init_db(conn: sqlite3.Connection) -> None:
