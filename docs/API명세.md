@@ -60,9 +60,10 @@
 { "id","source_type","title","authors","year","projects":[…],
   "summary_status","embed_status","created_at" }
 
-// SearchResult
+// SearchResult  — 검색 카드는 프로젝트 칩 하나만(밀도) → project는 단수
 { "rank":1, "paper_id":"…", "title":"…", "authors":"…", "year":2016,
-  "projects":[…], "score":0.94, "why":"…" }
+  "project": { "id":"…", "name":"FL Privacy" }, "score":0.94, "why":"…" }
+// (엔진이 연결 프로젝트를 배열로 준다면 프론트에서 projects[0]로 매핑 — Phase D 확정)
 
 // Classification (일시 계산, 미저장)
 { "project_id":"…", "name":"FL Privacy", "score":0.91, "recommended":true }
@@ -71,9 +72,9 @@
 { "id":"uuid", "name":"FL Privacy", "description":"…", "color":"#…",
   "count":8, "created_at":"…", "updated_at":"…" }
 
-// Link
+// Link  — MVP UI는 단일 메모를 rationale에 저장. relevance_section은 예약(미노출)
 { "id":12, "paper_id":"…", "project_id":"…",
-  "rationale":"…", "relevance_section":"…", "created_at":"…" }
+  "rationale":"…", "relevance_section":null, "created_at":"…" }
 
 // RelatedCandidate (프로젝트 추천 배너)
 { "paper_id":"…", "title":"…", "authors":"…", "year":2017, "sim":0.89 }
@@ -165,8 +166,8 @@
 ### 3.7 링크 (UC-08)
 | Method | Path | 설명 |
 |---|---|---|
-| POST | `/papers/{id}/link` | 논문↔프로젝트 연결 `{project_id, rationale?, relevance_section?}` → `201 Link` |
-| PATCH | `/links/{id}` | 노트 수정 `{rationale?, relevance_section?}` → `200 Link` |
+| POST | `/papers/{id}/link` | 논문↔프로젝트 연결 `{project_id, rationale?}` → `201 Link`. (MVP UI는 단일 메모=rationale. `relevance_section`은 예약, 요청에서 생략) |
+| PATCH | `/links/{id}` | 노트 수정 `{rationale?}` → `200 Link` |
 | DELETE | `/links/{id}` | 연결 해제 → `204` |
 - 동일 (paper, project) 재연결 → `409`(UNIQUE 위반).
 
