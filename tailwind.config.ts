@@ -15,8 +15,12 @@ export default {
         "t-bg": "#ffffff",
         "t-bg-subtle": "#fafafb",
         "t-chip": "#f2f3f6",
+        "t-label": "#4b5563",
+        "t-score-gray": "#c7cad1",
         "t-success": "#168d59",
         "t-success-soft": "rgba(22,141,89,.15)",
+        "t-warn": "#c98a1a",
+        "t-warn-soft": "#fdf2e3",
         "t-overlay": "rgba(26,29,33,.35)",
       },
       fontSize: {
