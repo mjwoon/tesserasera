@@ -15,27 +15,65 @@ arXiv/PDF 수집 → AI 요약 → 하이브리드 검색 → **프로젝트(내
 
 ---
 
-## 2. 현재 위치 (2026-07 기준)
+## 2. 현재 위치 (2026-07-27 기준)
 
 | Phase | 상태 | 내용 |
 |---|---|---|
 | 0. 설계 | ✅ | 문서 5종 + ADR |
 | A. 엔진 코어 API | ✅ | 82 pytest green, 실제 arXiv 왕복 검증 완료 |
 | B. Walking skeleton | ✅ | B1~B5 전부. 앱 안에서 엔진 자동 기동·정리·키체인·모델 워밍 |
-| C. 프론트(mock) | ⏳ C1·C2·C3 완료 / **C4 남음** | 토큰·타입·컴포넌트 11개·4화면 조립 완료 |
-| D. 엔진 연결 | ❌ | mock → real, 폴링·로딩·에러 |
+| C. 프론트(mock) | ✅ | 토큰·타입·컴포넌트·4화면 + **C4 상태화면(D-1~D-5)** 완료 |
+| D. 엔진 연결 | ⏳ D1~D5 완료 / **D6 사용자 실검증 대기** | 아래 §2.1 |
 | E. PDF·번역·LLM 제공자 | ❌ | UC-01B, UC-13, cloud/Ollama 전환 |
 | F~H | ❌ | v1 완성 · v2 관계 · 배포 |
 
-**바로 다음 할 일: C4(상태 화면) → Phase D(엔진 연결).**
+**바로 다음 할 일: D6 실왕복 검증(`npm run tauri dev`, §2.1 체크리스트) → Phase E.**
+
+### 2.1 Phase C4·D 진행 요약 (2026-07-27)
+
+**C4 — 상태화면 D-1~D-5** ✅ (헤드리스 브라우저 mock으로 시각 검증)
+- D-1 빈 라이브러리 / D-2 요약 생성중 / D-3 요약 실패(amber) / D-4 검색 0건 / D-5 로딩 스켈레톤.
+- 토큰 추가: `t-warn`/`t-warn-soft`. `EmptyState`에 outline 버튼 variant, `Skeleton`에 `summary-block` variant.
+
+**D1 — 비동기 데이터 계층** ✅ (`src/api.ts` 재작성)
+- `engineFetch`(X-Engine-Token 주입) + `configureEngine` + `EngineError`/`jsonOrThrow`/`engineErrorMessage`.
+- 읽기 셀렉터 async + mock 폴백: health·projects·papers·paper·search·projectDetail. `search`는 `SearchResult.project` 단수 매핑(엔진 `projects[]`→`[0]`).
+- **mock/real 스위치**: `effectiveMock = USE_MOCK && !isTauri`. **Tauri 앱은 USE_MOCK 그대로도 실엔진**(플래그 안 뒤집어도 됨).
+
+**D2 — 부트·스플래시·키** ✅ (`src/Boot.tsx`·`Splash.tsx`·`KeyPrompt.tsx`)
+- 참조 JSX 상태머신 이식(get_engine_info→configureEngine→/health 폴링→api_key_present→model_status). UI는 새 토큰·풀뷰포트로 재작성(참조 CSS-var·shadow-window 폐기). `main.tsx`가 `<Boot/>` 렌더.
+
+**D3 — 화면별 로딩·에러** ✅
+- 상세(스켈레톤/에러+재시도)·검색(에러+재시도)·프로젝트(로딩/에러)·최상위 로드에러. `Skeleton variant="detail"` 사용.
+
+**D4 — 수집 폴링·모달** ✅ (`AddPaperModal.tsx` 재작성)
+- **계약 조정**: `IngestResponse` `{paper, classifications}` → 실제 `{paper, duplicate}`. 분류는 `GET /classification` 분리.
+- ingest → getPaper 폴링(1.5s, summary done/failed 종료, embed done 시 getClassification) → linkPaper 저장(추천→클릭 확정, 자동저장 없음 S6). `onSaved`로 라이브러리 갱신.
+- api 추가: `ingest`(real)·`getClassification`·`linkPaper`.
+
+**D5 — 검색 디바운스** ✅
+- SearchScreen controlled(query/onQueryChange), App이 디바운스(300ms)→`searchApi`.
+
+**D6 — 안전·통합** ⏳ (정적 감사 ✅ / 실왕복 사용자 대기)
+- 정적: S2(토큰·키 미노출), S6(AI요약 배지·모델명 미렌더·원문 병기·수동 확정) 통과.
+- ⚠️ 실왕복 미검증: 이 환경은 **arXiv egress 차단**(ingest 503 ARXIV_UNREACHABLE)이라 Paper 202/요약/임베딩 실왕복 불가 → 사용자가 `tauri dev`로.
+
+**D6 사용자 체크리스트** (`npm run tauri dev`, 첫 실행 nomic ~500MB·콜드 ~13.6s):
+1. 부트 스플래시(엔진→모델→메인) · EngineBadge "실제 모델".
+2. 키 프롬프트(.env 키 있으면 스킵이 정상).
+3. arXiv `1602.05629` 추가 → transient 전이(수집→요약생성중→분류준비중→옵션) → 저장 → 라이브러리 반영.
+4. 상세 폴링(D-2 스켈레톤→요약), 5. 검색 쿼리별 실제 랭킹·0건, 6. 요약 실패→재생성, 7. 종료 후 좀비 없음(`pgrep -f uvicorn`).
 
 ### 검증된 것 / 안 된 것
 - ✅ 실제 arXiv(1602.05629) 수집 → nomic 임베딩 → Anthropic 요약 → 분류 준비 왕복
 - ✅ 콜드스타트: 엔진 1.0s / 모델 로드 ~13.6s(캐시 존재 시)
 - ✅ crash 3경로 정리(SIGKILL·Ctrl-C·엔진만 kill), 고아 processing→pending 리셋
 - ✅ `.env` git 미추적·히스토리 없음(보안 점검 통과)
-- ⚠️ **GUI 시각 확인 일부 미완**: 스플래시·EngineBadge 렌더, KeyPrompt 타이핑→저장, B3 에러/재시도 버튼 클릭, 모델 downloading 스플래시. 헤드리스라 자동 검증 불가 → 사람이 앱 띄워 확인 필요.
+- ✅ **GUI 시각 검증(브라우저 mock)**: C4 상태화면·D1~D5 전 화면을 `run-app` 스킬(headless Chromium 스크린샷)로 확인. 부트 Splash/KeyPrompt·모달 전 흐름·검색 디바운스 포함. 콘솔 에러 0.
+- ⚠️ **Tauri 실경로 미검증**: get_engine_info·set_api_key invoke, 실제 /health 폴링·모델 다운로드 스플래시 전이, 실 arXiv 왕복 — 헤드리스 불가·arXiv egress 차단 → 사람이 `tauri dev`로(§2.1 체크리스트).
 - ⚠️ C3 브라우저 확인 중 발견·수정: 사이드바 프로젝트 클릭이 관계 뷰로 안 이어지던 버그(수정됨).
+
+**dev 프리뷰(mock에서 상태 강제)**: `?state=empty|loading|search-empty|detail-loading|detail-error|search-error`(App), `?boot=engine|downloading|loadingmodel|error|modelerror|needkey`(Boot). effectiveMock 한정, Phase E에서 정리.
 
 ---
 
@@ -90,13 +128,14 @@ arXiv/PDF 수집 → AI 요약 → 하이브리드 검색 → **프로젝트(내
 ## 5. 남은 작업 (우선순위)
 
 ### 즉시
-1. **C4 — 상태 화면**: 명세 D-1~D-5(빈 라이브러리 / 요약 생성중 / 요약 실패 / 검색 0건 / 로딩 스켈레톤). `Skeleton`·`EmptyState`·`NoteBlock` 재사용. 상세의 `summary null` 분기는 C3에서 이미 있음.
-2. **Phase D — 엔진 연결**: `USE_MOCK=false`, API §4 폴링 계약(ingest 202 → `GET /papers/{id}` 폴링 → embed done 시 분류 → summary done/failed 시 종료), 화면별 로딩·에러, 검색 디바운스, 모달 저장 실제 반영(현재 mock이라 저장해도 프로젝트에 안 꽂힘).
+1. **D6 실왕복 검증**: `npm run tauri dev` + 실제 키/arXiv로 §2.1 체크리스트 7항목. 이 환경(헤드리스·arXiv egress 차단)에선 불가 → 사람이.
+2. **Phase E — PDF·번역·LLM 제공자**: UC-01B(PDF 업로드+파서), UC-13(번역 팝오버), cloud/Ollama 전환 + 최초 egress 고지(S1/S9). 모달 드롭존은 현재 자리표시만.
 
 ### 알려진 미해결·주의
-- **`SearchResult.project` 단수 vs 엔진 배열**: 프론트 타입은 단수 `ProjectRef|null`(검색 카드 칩 1개). 엔진이 배열을 주면 Phase D에서 `projects[0]` 매핑.
-- **GUI 시각 미검증분**(§2) — 사람이 앱 띄워 확인.
-- 번역(선택→팝오버)은 **Phase E**. C3엔 인라인 힌트 텍스트만 있어야 정상.
+- **`SearchResult.project` 단수 매핑 완료**(D1 `api.ts mapSearchResult`): 엔진이 `projects[]`면 `[0]` 취함. 엔진 실응답 형태는 D6에서 확인.
+- **Tauri 실경로 미검증분**(§2) — 사람이 `tauri dev`로.
+- **`?state=`/`?boot=` dev 프리뷰는 임시**(effectiveMock 한정) — Phase E에서 제거/정리.
+- 번역(선택→팝오버)은 **Phase E**. 상세엔 인라인 힌트 텍스트만 있어야 정상.
 - 임베딩 벤치마크는 **ML/AI 코퍼스 345편으로만** 검증됨. 타 분야 품질 미검증(안전명세 S8) → 정직 고지 대상.
 
 ---
@@ -125,3 +164,5 @@ TESSERA_FORCE_KEYCHAIN=1 npm run tauri dev
 ```
 
 환경변수: `ANTHROPIC_API_KEY`(dev는 `.env`), `ENGINE_PORT`, `ENGINE_TOKEN`, `TESSERA_SKIP_WARMUP=1`(테스트), `TESSERA_FORCE_KEYCHAIN=1`.
+
+**헤드리스 시각 검증**: `.claude/skills/run-app`(스킬 `run-app`). vite 5173 기동 + headless Chromium 스크린샷 + `?state=`/`?boot=` 프리뷰. 다단계 인터랙션은 `screenshot.mjs`의 `actions`(click/fill/press/wait). Playwright 브라우저 버전 엇갈리면 설치본으로 자동 폴백.
