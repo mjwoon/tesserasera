@@ -146,10 +146,14 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
-/** POST /papers/ingest — 수집 + 분류 추천(프론트 브리프 §3) */
+/**
+ * POST /papers/ingest — API명세 §3.2. 202(신규) 또는 200(중복 dedup).
+ * 요약·임베딩은 백그라운드 → `GET /papers/{id}` 폴링, 분류는 `GET /classification`으로 별도.
+ * (구 `{paper, classifications}` 형태는 D4에서 실제 계약으로 교체.)
+ */
 export interface IngestResponse {
   paper: Paper;
-  classifications: Classification[];
+  duplicate: boolean;
 }
 
 /** GET /papers/{id}/classification — API명세 §3.5 */

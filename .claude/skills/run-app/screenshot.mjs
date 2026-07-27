@@ -108,13 +108,23 @@ const errors = [];
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 page.on("pageerror", (e) => errors.push("PAGEERROR: " + e.message));
 
+/**
+ * 액션 실행. React 컨트롤드 인풋은 eval 대입 말고 fill/type로(onChange 태움).
+ * 지원: {click:"텍스트"} {clickRole:{role,name}} {fill:{sel,value}} {press:"Enter"} {wait:ms}
+ */
+async function runAction(a) {
+  if (a.click) await page.getByText(a.click, { exact: false }).first().click();
+  else if (a.clickRole) await page.getByRole(a.clickRole.role, { name: a.clickRole.name }).first().click();
+  else if (a.fill) await page.fill(a.fill.sel, a.fill.value);
+  else if (a.press) await page.keyboard.press(a.press);
+  else if (a.wait) await page.waitForTimeout(a.wait);
+}
+
 for (const shot of config.shots) {
   const url = (config.base ?? "") + shot.path;
   await page.goto(url, { waitUntil: "networkidle" });
-  // React 컨트롤드 인풋: eval 대입 말고 클릭/타이핑으로. 여기선 텍스트 클릭만 지원.
-  if (shot.clickText) {
-    await page.getByText(shot.clickText, { exact: false }).first().click();
-  }
+  if (shot.clickText) await page.getByText(shot.clickText, { exact: false }).first().click();
+  for (const a of shot.actions ?? []) await runAction(a);
   await page.waitForTimeout(shot.wait ?? 400);
   const outPath = join(config.outDir ?? ".", `${shot.name}.png`);
   await page.screenshot({ path: outPath });

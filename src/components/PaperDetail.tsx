@@ -12,8 +12,22 @@ import SummaryBlock from "./SummaryBlock";
 
 interface PaperDetailProps {
   paper: Paper | null;
+  /** D3: 상세(GET /papers/{id}) 로딩 중 → 패널 스켈레톤 */
+  loading?: boolean;
+  /** D3: 상세 로드 실패 → 에러 + 재시도 */
+  error?: boolean;
+  onRetry?: () => void;
   /** D-3 요약 실패 → 재생성(실제 summary:regenerate는 Phase D). */
   onRegenerate?: (paperId: string) => void;
+}
+
+/** 상세 패널 프레임(440 고정). 모든 상태가 공유. */
+function Panel({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex w-[440px] shrink-0 flex-col border-l border-t-border bg-t-bg">
+      {children}
+    </div>
+  );
 }
 
 const SUMMARY_FIELDS: { key: keyof Summary; label: string }[] = [
@@ -46,19 +60,37 @@ function SummarizingBody() {
   );
 }
 
-export default function PaperDetail({ paper, onRegenerate }: PaperDetailProps) {
+export default function PaperDetail({ paper, loading, error, onRetry, onRegenerate }: PaperDetailProps) {
+  if (loading) {
+    return (
+      <Panel>
+        <Skeleton variant="detail" />
+      </Panel>
+    );
+  }
+  if (error) {
+    return (
+      <Panel>
+        <EmptyState
+          title="상세를 불러오지 못했어요"
+          description="네트워크 문제일 수 있어요. 잠시 후 다시 시도해보세요."
+          action={onRetry ? { label: "다시 시도", variant: "outline", onClick: onRetry } : undefined}
+        />
+      </Panel>
+    );
+  }
   if (!paper) {
     return (
-      <div className="flex w-[440px] shrink-0 border-l border-t-border bg-t-bg">
+      <Panel>
         <EmptyState title="논문을 선택하세요" description="왼쪽 목록에서 논문을 고르면 요약과 정보가 표시됩니다." />
-      </div>
+      </Panel>
     );
   }
 
   const { summary, summary_status, projects, source_type, source_url, created_at } = paper;
 
   return (
-    <div className="flex w-[440px] shrink-0 flex-col border-l border-t-border bg-t-bg">
+    <Panel>
       {/* 헤더(고정) */}
       <div className="shrink-0 border-b border-t-border-2 p-4">
         <div className="text-t-16 font-bold leading-snug text-t-text">{paper.title}</div>
@@ -134,6 +166,6 @@ export default function PaperDetail({ paper, onRegenerate }: PaperDetailProps) {
         )}
         <div className="mt-2 text-t-11 text-t-text-3">수집일 {fmtDate(created_at)}</div>
       </div>
-    </div>
+    </Panel>
   );
 }

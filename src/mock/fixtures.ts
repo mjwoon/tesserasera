@@ -8,8 +8,9 @@
  */
 
 import type {
-  Classification,
+  ClassificationResponse,
   IngestResponse,
+  Link,
   Paper,
   PaperListItem,
   Project,
@@ -270,12 +271,9 @@ export const search: SearchResponse = {
 };
 
 /* ── 수집 (POST /papers/ingest) ─────────────────────────────────────────── */
-/* 방금 접수된 논문(summary/embed pending) + 분류 top-2 추천 */
-
-const ingestClassifications: Classification[] = [
-  { project_id: PID.fl, name: "FL Privacy", score: 0.91, recommended: true },
-  { project_id: PID.adv, name: "Adversarial Robustness", score: 0.32, recommended: false },
-];
+/* 방금 접수된 논문(summary/embed pending). 실제 계약대로 {paper, duplicate}.
+   폴링(getPaper)은 같은 id의 done 상세(paperDetails["1602.05629"])로 진행되고,
+   분류는 getClassification(아래 classification)이 embed done 시 반환한다. */
 
 export const ingest: IngestResponse = {
   paper: {
@@ -298,8 +296,29 @@ export const ingest: IngestResponse = {
     created_at: "2026-07-06T09:10:00Z",
     updated_at: "2026-07-06T09:10:00Z",
   },
-  classifications: ingestClassifications,
+  duplicate: false,
 };
+
+/* GET /papers/{id}/classification — embed done 시 top-2 추천 */
+export const classification: ClassificationResponse = {
+  ready: true,
+  classifications: [
+    { project_id: PID.fl, name: "FL Privacy", score: 0.91, recommended: true },
+    { project_id: PID.adv, name: "Adversarial Robustness", score: 0.32, recommended: false },
+  ],
+};
+
+/* POST /papers/{id}/link — mock 링크 생성 응답 */
+export function makeLink(paperId: string, projectId: string, rationale: string | null): Link {
+  return {
+    id: Math.floor(Math.random() * 1e6),
+    paper_id: paperId,
+    project_id: projectId,
+    rationale,
+    relevance_section: null,
+    created_at: new Date().toISOString(),
+  };
+}
 
 /* ── 프로젝트 상세 (GET /projects/{id}) ────────────────────────────────── */
 

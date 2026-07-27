@@ -47,6 +47,17 @@ node "$DIR/screenshot.mjs" /tmp/shots.json
 
 단발이면: `node "$DIR/screenshot.mjs" --url 'http://localhost:5173/?state=empty' --out /tmp/d1.png`
 
+**다단계 인터랙션**(모달·검색 타이핑 등)은 shot에 `actions` 배열을 넣는다. 지원 액션:
+`{"click":"텍스트"}` · `{"clickRole":{"role":"button","name":"추가"}}` · `{"fill":{"sel":"input[placeholder='…']","value":"…"}}` · `{"press":"Enter"}` · `{"wait":1200}`.
+예(논문 추가 모달 프리뷰까지): 
+```json
+{ "name":"modal", "path":"/", "actions":[
+  {"click":"논문 추가"},
+  {"fill":{"sel":"input[placeholder='1602.05629']","value":"1602.05629"}},
+  {"press":"Enter"}, {"wait":1400} ] }
+```
+React 컨트롤드 인풋은 `fill`/`press`로(값 직접 대입은 onChange를 안 태움). 버튼 텍스트가 중복될 땐(`추가` vs 사이드바 `+ 논문 추가`) 입력 포커스 후 `press Enter`가 안전.
+
 **찍은 PNG를 Read로 실제로 열어 눈으로 볼 것.** 빈 프레임 = 구동 실패. 끝에 `CONSOLE_ERRORS: none` 확인.
 
 ## 3. dev 전용 상태 오버라이드 `?state=`

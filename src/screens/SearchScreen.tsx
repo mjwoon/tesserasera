@@ -4,7 +4,6 @@
  * mock에선 쿼리 입력은 표시용이고 결과는 고정(디바운스·실검색은 Phase D).
  */
 
-import { useState } from "react";
 import type { SearchResponse } from "../types";
 import Chip from "../components/Chip";
 import EmptyState from "../components/EmptyState";
@@ -14,8 +13,14 @@ import WhyBlock from "../components/WhyBlock";
 
 interface SearchScreenProps {
   data: SearchResponse;
-  /** D-5: 검색 로딩 스켈레톤(Phase D에서 디바운스·실검색과 연결) */
+  /** D5: 검색어(App이 소유·디바운스). controlled. */
+  query: string;
+  onQueryChange: (q: string) => void;
+  /** D-5: 검색 로딩 스켈레톤 */
   loading?: boolean;
+  /** D3: 검색 실패 → 에러 + 재시도 */
+  error?: boolean;
+  onRetry?: () => void;
 }
 
 /** D-4: 돋보기 아이콘(56×56, chip 배경) */
@@ -30,9 +35,14 @@ function SearchIcon() {
   );
 }
 
-export default function SearchScreen({ data, loading = false }: SearchScreenProps) {
-  const [query, setQuery] = useState(data.query);
-
+export default function SearchScreen({
+  data,
+  query,
+  onQueryChange,
+  loading = false,
+  error = false,
+  onRetry,
+}: SearchScreenProps) {
   return (
     <div className="flex h-full flex-col">
       <header className="shrink-0 border-b border-t-border px-5 py-3.5">
@@ -40,7 +50,7 @@ export default function SearchScreen({ data, loading = false }: SearchScreenProp
           <span className="text-t-13 text-t-text-3">⌕</span>
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => onQueryChange(e.target.value)}
             placeholder="자연어로 검색…"
             className="w-full bg-transparent text-t-13 text-t-text outline-none placeholder:text-t-text-3"
           />
@@ -62,6 +72,12 @@ export default function SearchScreen({ data, loading = false }: SearchScreenProp
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loading ? (
           <Skeleton variant="search-result" count={3} />
+        ) : error ? (
+          <EmptyState
+            title="검색에 실패했어요"
+            description="네트워크 문제일 수 있어요. 잠시 후 다시 시도해보세요."
+            action={onRetry ? { label: "다시 시도", variant: "outline", onClick: onRetry } : undefined}
+          />
         ) : data.results.length > 0 ? (
           data.results.map((r) => {
             const top = r.rank === 1;

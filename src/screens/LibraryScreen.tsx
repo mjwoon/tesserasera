@@ -18,6 +18,10 @@ interface LibraryScreenProps {
   onAdd: () => void;
   /** D-5: 목록 로딩 스켈레톤(Phase D에서 실제 로딩과 연결) */
   loading?: boolean;
+  /** D3: 상세 패널 로딩/에러 */
+  detailLoading?: boolean;
+  detailError?: boolean;
+  onRetryDetail?: () => void;
 }
 
 /** D-1: 문서 아이콘(64×64, chip 배경, radius 16) */
@@ -44,6 +48,9 @@ export default function LibraryScreen({
   selectedPaper,
   onAdd,
   loading = false,
+  detailLoading = false,
+  detailError = false,
+  onRetryDetail,
 }: LibraryScreenProps) {
   return (
     <div className="flex h-full flex-col">
@@ -79,7 +86,12 @@ export default function LibraryScreen({
           )}
         </div>
 
-        <PaperDetail paper={selectedPaper} />
+        <PaperDetail
+          paper={selectedPaper}
+          loading={detailLoading}
+          error={detailError}
+          onRetry={onRetryDetail}
+        />
       </div>
     </div>
   );
